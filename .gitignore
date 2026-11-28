@@ -1,0 +1,11 @@
+# PyCharm & Python
+.idea/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Generated data & outputs (too big for Git)
+data/*.csv
+*.db
+*.pdf
