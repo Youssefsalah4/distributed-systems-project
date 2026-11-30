@@ -3,6 +3,15 @@ from typing import Any, Dict, List, Optional
 
 
 @dataclass
+class TaskEvent:
+    worker_id: str
+    task_id: str
+    start_sec: float
+    end_sec: float
+    status: str = "completed"  # "completed" | "failed" | "recovered"
+
+
+@dataclass
 class ExperimentConfig:
     algorithm: str               # "kmeans" | "graph" | "monte_carlo"
     mode: str                    # "sequential" | "multiprocessing" | "dask"
@@ -39,3 +48,4 @@ class ExperimentResult:
     task_distribution: Dict[str, int]
     algorithm_output: Dict[str, Any]
     fault_events: List[str] = field(default_factory=list)
+    task_timeline: List[TaskEvent] = field(default_factory=list)
