@@ -135,3 +135,4 @@ Because every member owns a separate folder, the team works directly on `main` u
 * **Validation & Testing:** `scikit-learn` (validation only), `pytest`
 * **Monitoring:** `psutil`
 * **GUI & Visualization:** `PyQt6`, `matplotlib`
+
