@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -31,6 +31,7 @@ from storage.experiment_repository import ExperimentRepository
 class MainWindow(QMainWindow):
     def __init__(self, db_path: str | Path = "storage/experiments.db") -> None:
         super().__init__()
+        self._timelines: Dict[int, list] = {}
         self.setWindowTitle("Distributed Processing Benchmark Platform")
         self.resize(1220, 780)
         self.setStyleSheet(APP_STYLESHEET)
@@ -40,7 +41,9 @@ class MainWindow(QMainWindow):
         self._worker: Optional[ExperimentWorker] = None
 
         self._build_ui()
-        self.results_screen.load_experiments(self._repo.list_experiments())
+        self.results_screen.load_experiments(
+            self._repo.list_experiments(), timelines=self._timelines
+        )
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -137,8 +140,11 @@ class MainWindow(QMainWindow):
         self.configure_screen.set_running(False)
         self.monitor_screen.progress_bar.setValue(100)
         self.monitor_screen.set_status("COMPLETED", "#dcfce7", "#166534")
-        self._repo.save(result)
-        self.results_screen.load_experiments(self._repo.list_experiments())
+        exp_id = self._repo.save(result)
+        self._timelines[exp_id] = list(result.task_timeline or [])
+        self.results_screen.load_experiments(
+            self._repo.list_experiments(), timelines=self._timelines
+        )
         self._switch_tab(2)
 
     def _on_cancelled(self) -> None:
