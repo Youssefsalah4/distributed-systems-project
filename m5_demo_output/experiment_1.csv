@@ -1,2 +1,0 @@
-﻿Experiment ID,Created At (UTC),Algorithm,Execution Mode,Dataset Size,Dataset Path,Workers,Chunk Size,Scheduling Policy,Repetitions,Seed,Simulated Failure,Total Time (s),Peak RAM (MB),Communication Overhead (s),Worker Execution Times (s),Task Distribution,Parameters,Fault Events
-1,2026-11-30T11:38:42+00:00,kmeans,sequential,10000,,1,1000,dynamic,1,0,false,0.4,176.07,0.0,"{""main"":0.3722}","{""main"":10}","{""k"":5,""max_iter"":100}",[]

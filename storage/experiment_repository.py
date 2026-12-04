@@ -14,6 +14,7 @@ from core.schemas import ExperimentConfig, ExperimentResult
 from storage import serialization
 from storage.database import Database
 from storage.errors import DatabaseError, ExperimentNotFoundError
+from core.schemas import ExperimentConfig, ExperimentResult, TaskEvent
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,15 @@ class ExperimentRepository:
             conn.executemany(
                 "INSERT INTO fault_events (experiment_id, seq, event) VALUES (?, ?, ?)",
                 [(exp_id, i, str(e)) for i, e in enumerate(result.fault_events)],
+            )
+            conn.executemany(
+                "INSERT INTO task_timeline (experiment_id, seq, worker_id, task_id, start_sec, end_sec, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (exp_id, i, str(ev.worker_id), str(ev.task_id), float(ev.start_sec), float(ev.end_sec),
+                     str(ev.status))
+                    for i, ev in enumerate(result.task_timeline)
+                ],
             )
         logger.info("Saved experiment %s (%s/%s)", exp_id, cfg.algorithm, cfg.mode)
         return exp_id
@@ -168,22 +178,41 @@ class ExperimentRepository:
         ids = [r["id"] for r in rows]
         workers: Dict[int, List[Tuple[str, Optional[float], Optional[int]]]] = defaultdict(list)
         events: Dict[int, List[str]] = defaultdict(list)
+        timelines: Dict[int, List[TaskEvent]] = defaultdict(list)
         for chunk in _chunks(ids, _IN_CHUNK):
             marks = ",".join("?" * len(chunk))
             for r in conn.execute(
-                "SELECT experiment_id, worker_id, exec_time_sec, tasks_done FROM worker_stats "
-                f"WHERE experiment_id IN ({marks}) ORDER BY rowid", list(chunk)
+                    "SELECT experiment_id, worker_id, exec_time_sec, tasks_done FROM worker_stats "
+                    f"WHERE experiment_id IN ({marks}) ORDER BY rowid", list(chunk)
             ):
                 workers[r["experiment_id"]].append((r["worker_id"], r["exec_time_sec"], r["tasks_done"]))
             for r in conn.execute(
-                f"SELECT experiment_id, event FROM fault_events WHERE experiment_id IN ({marks}) "
-                "ORDER BY experiment_id, seq", list(chunk)
+                    f"SELECT experiment_id, event FROM fault_events WHERE experiment_id IN ({marks}) "
+                    "ORDER BY experiment_id, seq", list(chunk)
             ):
                 events[r["experiment_id"]].append(r["event"])
-        return [self._build(r, workers[r["id"]], events[r["id"]]) for r in rows]
+            for r in conn.execute(
+                    "SELECT experiment_id, worker_id, task_id, start_sec, end_sec, status FROM task_timeline "
+                    f"WHERE experiment_id IN ({marks}) ORDER BY experiment_id, seq", list(chunk)
+            ):
+                timelines[r["experiment_id"]].append(
+                    TaskEvent(
+                        worker_id=r["worker_id"],
+                        task_id=r["task_id"],
+                        start_sec=r["start_sec"],
+                        end_sec=r["end_sec"],
+                        status=r["status"],
+                    )
+                )
+        return [self._build(r, workers[r["id"]], events[r["id"]], timelines[r["id"]]) for r in rows]
 
     @staticmethod
-    def _build(row, worker_rows, fault_events: Iterable[str]) -> StoredExperiment:
+    def _build(
+            row,
+            worker_rows,
+            fault_events: Iterable[str],
+            task_timeline: Iterable[TaskEvent] = (),
+    ) -> StoredExperiment:
         try:
             config = ExperimentConfig(
                 algorithm=row["algorithm"],
@@ -207,6 +236,7 @@ class ExperimentRepository:
                 task_distribution={w: n for w, _, n in worker_rows if n is not None},
                 algorithm_output=serialization.loads(row["algorithm_output_json"]),
                 fault_events=list(fault_events),
+                task_timeline=list(task_timeline),
             )
             created = datetime.fromisoformat(row["created_at"])
         except ValueError as exc:  # bad JSON or bad timestamp in the stored row

@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS fault_events (
     event          TEXT    NOT NULL,
     PRIMARY KEY (experiment_id, seq)
 );
+CREATE TABLE IF NOT EXISTS task_timeline (
+    experiment_id  INTEGER NOT NULL REFERENCES experiments(id) ON DELETE CASCADE,
+    seq            INTEGER NOT NULL,
+    worker_id      TEXT    NOT NULL,
+    task_id        TEXT    NOT NULL,
+    start_sec      REAL    NOT NULL,
+    end_sec        REAL    NOT NULL,
+    status         TEXT    NOT NULL,
+    PRIMARY KEY (experiment_id, seq)
+);
 CREATE INDEX IF NOT EXISTS idx_experiments_algorithm ON experiments(algorithm);
 CREATE INDEX IF NOT EXISTS idx_experiments_mode      ON experiments(mode);
 CREATE INDEX IF NOT EXISTS idx_experiments_size      ON experiments(dataset_size);

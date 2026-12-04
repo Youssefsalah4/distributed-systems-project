@@ -163,10 +163,24 @@ class UnifiedEngineRunner:
             raise ExperimentCancelled(str(exc)) from exc
 
         self._check_cancelled()
-        total_time = float(raw.get("total_time_sec", time.perf_counter() - start_wall))
-        worker_times_raw = raw.get("worker_times") or {f"worker-{i}": total_time for i in range(max(1, cfg.num_workers))}
+        metrics = raw.get("metrics") or {}
+
+        total_time = float(
+            raw.get("execution_time")
+            or raw.get("total_time_sec")
+            or (time.perf_counter() - start_wall)
+        )
+        worker_times_raw = (
+                metrics.get("worker_busy_time")
+                or raw.get("worker_times")
+                or {f"worker-{i}": total_time for i in range(max(1, cfg.num_workers))}
+        )
         worker_times = {str(k): float(v) for k, v in worker_times_raw.items()}
-        task_dist_raw = raw.get("task_distribution") or {k: 1 for k in worker_times}
+        task_dist_raw = (
+                metrics.get("worker_task_counts")
+                or raw.get("task_distribution")
+                or {k: 1 for k in worker_times}
+        )
         task_distribution = {str(k): int(v) for k, v in task_dist_raw.items()}
 
         timeline: List[TaskEvent] = []
@@ -213,15 +227,25 @@ class UnifiedEngineRunner:
             "notes": lb_report.notes,
         }
 
+        peak_ram = metrics.get("memory_peak_mb")
+        if peak_ram is None:
+            peak_ram = raw.get("peak_ram_mb", 0.0)
+
+        comm_overhead = metrics.get("communication_overhead_s")
+        if comm_overhead is None:
+            comm_overhead = raw.get("comm_overhead_sec", 0.0)
+
+        fault_events = raw.get("events") or raw.get("fault_events") or []
+
         return ExperimentResult(
             config=cfg,
             total_time_sec=total_time,
             worker_times=worker_times,
-            peak_ram_mb=float(raw.get("peak_ram_mb", 0.0)),
-            comm_overhead_sec=float(raw.get("comm_overhead_sec", 0.0)),
+            peak_ram_mb=float(peak_ram),
+            comm_overhead_sec=float(comm_overhead),
             task_distribution=task_distribution,
             algorithm_output=output_dict,
-            fault_events=list(raw.get("fault_events") or []),
+            fault_events=list(fault_events),
             task_timeline=timeline,
         )
 
