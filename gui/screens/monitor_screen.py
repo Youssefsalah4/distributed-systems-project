@@ -131,8 +131,10 @@ class MonitorScreen(QWidget):
         self.val_workers.setText(str(m.active_workers))
         self.val_completed.setText(str(m.completed_tasks))
         self.val_failed.setText(str(m.failed_tasks))
-        self.val_cpu.setText(f"{m.cpu_pct:.1f}%")
-        self.val_ram.setText(f"{m.ram_mb:.1f} MB")
+        if m.cpu_pct > 0:
+            self.val_cpu.setText(f"{m.cpu_pct:.1f}%")
+        if m.ram_mb > 0:
+            self.val_ram.setText(f"{m.ram_mb:.1f} MB")
         self.val_elapsed.setText(f"{m.elapsed_sec:.2f}s")
 
     def append_log(self, line: str) -> None:

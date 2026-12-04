@@ -42,6 +42,7 @@ class ResultsScreen(QWidget):
         super().__init__(parent)
         self._experiments: List[StoredExperiment] = []
         self._selected: Optional[StoredExperiment] = None
+        self._timelines: Dict[int, list] = {}
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -90,7 +91,7 @@ class ResultsScreen(QWidget):
         self._tab_holders: Dict[str, QVBoxLayout] = {}
         for key, label in [
             ("modes", "1. Execution Time (3 Modes)"),
-            ("speedup", "2. Speedup & Efficiency"),
+            ("speedup", "2. Speedup && Efficiency"),
             ("chunk", "3. Chunk Size Impact"),
             ("timeline", "4. Worker Timeline (Gantt)"),
         ]:
@@ -132,7 +133,13 @@ class ResultsScreen(QWidget):
         canvas = FigureCanvas(fig)
         lay.addWidget(canvas)
 
-    def load_experiments(self, experiments: List[StoredExperiment]) -> None:
+    def load_experiments(
+            self,
+            experiments: List[StoredExperiment],
+            timelines: Optional[Dict[int, list]] = None,
+    ) -> None:
+        if timelines is not None:
+            self._timelines = dict(timelines)
         self._experiments = list(experiments)
         self.history_table.setRowCount(len(self._experiments))
         for row, st in enumerate(self._experiments):
@@ -156,7 +163,10 @@ class ResultsScreen(QWidget):
 
         if self._experiments:
             self.history_table.selectRow(0)
+            self._selected = self._experiments[0]
+            self._render_charts(self._selected)
         else:
+            self._selected = None
             self._render_charts(None)
 
     def _on_row_selected(self) -> None:
@@ -191,10 +201,11 @@ class ResultsScreen(QWidget):
         # 1. Execution Time across modes for matching algorithm & size
         same_algo = [e.result for e in self._experiments if e.result.config.algorithm == cfg.algorithm]
         summaries = summarize_results_by_group(same_algo)
+        same_size_summaries = [s for s in summaries if s.dataset_size == cfg.dataset_size]
+
         mode_times: Dict[str, float] = {}
-        for s in summaries:
-            if s.dataset_size == cfg.dataset_size:
-                mode_times[s.mode] = s.avg_time_sec
+        for s in same_size_summaries:
+            mode_times[s.mode] = s.avg_time_sec
         if not mode_times:
             mode_times = {cfg.mode: res.total_time_sec}
         self._set_canvas(
@@ -202,24 +213,41 @@ class ResultsScreen(QWidget):
             plot_execution_times(mode_times, title=f"{cfg.algorithm.title()} Execution Time ({cfg.dataset_size:,} records)"),
         )
 
-        # 2. Speedup & Efficiency vs Workers
-        seq_times = [r.total_time_sec for r in same_algo if r.config.mode == "sequential" and r.config.dataset_size == cfg.dataset_size]
-        t_seq = (sum(seq_times) / len(seq_times)) if seq_times else res.total_time_sec
-        worker_set = sorted({s.num_workers for s in summaries if s.mode != "sequential"}) or [cfg.num_workers]
-        spd_by_mode: Dict[str, List[float]] = {}
-        for mode_name in ("multiprocessing", "dask"):
-            pts = []
-            for w in worker_set:
-                matches = [s.avg_time_sec for s in summaries if s.mode == mode_name and s.num_workers == w]
-                if matches:
-                    pts.append(round(compute_speedup(t_seq, matches[0]), 3))
-            if pts:
-                spd_by_mode[mode_name] = pts
-        self._set_canvas("speedup", plot_speedup_and_efficiency(worker_set[:len(next(iter(spd_by_mode.values()), []))], spd_by_mode))
+        # 2. Speedup & Efficiency vs Workers (requires a Sequential baseline for the same algo & size)
+        seq_times = [
+            r.total_time_sec
+            for r in same_algo
+            if r.config.mode == "sequential" and r.config.dataset_size == cfg.dataset_size
+        ]
+        if not seq_times:
+            self._set_canvas("speedup", plot_speedup_and_efficiency([], {}))
+        else:
+            t_seq = sum(seq_times) / len(seq_times)
+            worker_set = sorted({s.num_workers for s in same_size_summaries if s.mode != "sequential"})
+            spd_by_mode: Dict[str, List[float]] = {}
+            for mode_name in ("multiprocessing", "dask"):
+                pts = []
+                for w in worker_set:
+                    matches = [
+                        s.avg_time_sec
+                        for s in same_size_summaries
+                        if s.mode == mode_name and s.num_workers == w
+                    ]
+                    if matches:
+                        pts.append(round(compute_speedup(t_seq, matches[0]), 3))
+                if pts:
+                    spd_by_mode[mode_name] = pts
+            self._set_canvas(
+                "speedup",
+                plot_speedup_and_efficiency(
+                    worker_set[:len(next(iter(spd_by_mode.values()), []))],
+                    spd_by_mode,
+                ),
+            )
 
         # 3. Chunk Size Impact
         chunk_rows = sorted(
-            [s for s in summaries if s.mode == cfg.mode],
+            [s for s in same_size_summaries if s.mode == cfg.mode],
             key=lambda s: s.chunk_size,
         )
         if chunk_rows:
@@ -238,10 +266,11 @@ class ResultsScreen(QWidget):
             )
 
         # 4. Worker Timeline Gantt
+        timeline_events = res.task_timeline or self._timelines.get(target.id, [])
         self._set_canvas(
             "timeline",
             plot_worker_timeline(
-                res.task_timeline,
+                timeline_events,
                 title=f"Worker Timeline — {cfg.algorithm.title()} ({cfg.mode}, {cfg.num_workers}w)",
             ),
         )
