@@ -2,7 +2,7 @@
 
 Computes 3-repetition averages, Speedup S(n) = T(1)/T(n), Parallel Efficiency
 E(n) = S(n)/n, Scalability summaries, Communication Overhead estimates, and
-Peak RAM usage from ExperimentResult objects or benchmark CSVs.
+Peak RAM usage from ExperimentResult (or StoredExperiment) objects or CSVs.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from core.schemas import ExperimentResult
 
@@ -32,6 +32,16 @@ class EvaluationSummary:
     avg_comm_overhead_sec: float
     comm_overhead_pct: float
     peak_ram_mb: float
+
+
+def _unwrap_result(item: Any) -> ExperimentResult:
+    """Accept either ExperimentResult or M5's StoredExperiment seamlessly."""
+    if isinstance(item, ExperimentResult):
+        return item
+    inner = getattr(item, "result", None)
+    if isinstance(inner, ExperimentResult):
+        return inner
+    raise TypeError(f"Expected ExperimentResult or StoredExperiment, got {type(item).__name__}")
 
 
 def compute_speedup(t_seq: float, t_parallel: float) -> float:
@@ -56,7 +66,7 @@ def estimate_comm_overhead_pct(comm_sec: float, total_sec: float) -> float:
 
 
 def average_runs(
-    results: Sequence[ExperimentResult],
+    results: Sequence[Any],
     baseline_seq_time: Optional[float] = None,
     label: str = "",
 ) -> EvaluationSummary:
@@ -64,16 +74,17 @@ def average_runs(
     if not results:
         raise ValueError("results must contain at least one ExperimentResult")
 
-    n = len(results)
-    times = [float(r.total_time_sec) for r in results]
+    unwrapped = [_unwrap_result(r) for r in results]
+    n = len(unwrapped)
+    times = [float(r.total_time_sec) for r in unwrapped]
     avg_t = sum(times) / n
     var_t = sum((t - avg_t) ** 2 for t in times) / max(1, n - 1) if n > 1 else 0.0
     std_t = math.sqrt(var_t)
 
-    avg_comm = sum(float(r.comm_overhead_sec) for r in results) / n
-    peak_ram = max(float(r.peak_ram_mb) for r in results)
+    avg_comm = sum(float(r.comm_overhead_sec) for r in unwrapped) / n
+    peak_ram = max(float(r.peak_ram_mb) for r in unwrapped)
 
-    cfg = results[0].config
+    cfg = unwrapped[0].config
     workers = 1 if cfg.mode == "sequential" else max(1, int(cfg.num_workers))
     t_base = baseline_seq_time if baseline_seq_time is not None else avg_t
     spd = 1.0 if cfg.mode == "sequential" else compute_speedup(t_base, avg_t)
@@ -98,14 +109,15 @@ def average_runs(
 
 
 def summarize_results_by_group(
-    results: Sequence[ExperimentResult],
+    results: Sequence[Any],
 ) -> List[EvaluationSummary]:
-    """Group ExperimentResult items by (algorithm, dataset_size, chunk_size, mode, num_workers)
+    """Group ExperimentResult/StoredExperiment items by (algorithm, dataset_size, chunk_size, mode, num_workers)
     and compute averaged metrics against the matching sequential baseline."""
     grouped: Dict[Tuple[str, int, int, str, int], List[ExperimentResult]] = defaultdict(list)
     seq_baselines: Dict[Tuple[str, int], List[float]] = defaultdict(list)
 
-    for r in results:
+    for raw in results:
+        r = _unwrap_result(raw)
         c = r.config
         w = 1 if c.mode == "sequential" else int(c.num_workers)
         grouped[(c.algorithm, int(c.dataset_size), int(c.chunk_size), c.mode, w)].append(r)
